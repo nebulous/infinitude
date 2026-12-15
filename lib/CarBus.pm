@@ -75,21 +75,24 @@ sub get_frame {
 sub fh_fill {
     my $self = shift;
     return unless $self->fh;
-    unless ($self->iosel->can_read(0.001)) {
-	# don't wait if nothing to read, but do try to send queued messages:
-	#   must keep this read delay short so that we don't block here,
-	#   which would delay IMMEDIATE SAM replies, below
+    unless ($self->iosel->can_read(0)) {
+	# don't wait if nothing to read, but do try to send queued messages;
+	#   setting the can_read timeout to 0 indicates don't block here,
+	#   which would delay IMMEDIATE SAM replies in $self->write
 	# NOTE: on Linux, the can_read(time) parameter appears to be ignored,
 	#   even setting it to 5 seconds does not cause the process to block
-	#   here; likely raw-mode overrides when it sets stty: min=1 and time=0 
+	#   here; setting stty: min=255 (bytes) and time=255 (tenths of sec)
+	#   also has no effect; the can-read call seems to return immediately,
+	#   regardless
 	#
 	# delay queued writes if the bus is not likely to be clear,
 	# wait until at least 50ms after the last read; this won't prevent
-	# all collisions, but it does reduce them to near zero;
+	# all collisions, but it does reduce them to about 0.2% of
+	# transmissions;
 	# 50ms is the interval in which any device must reply to a query
 	#
 	# the thermostat makes groups of queries using less than 50ms between 
-	# each, and when it pauses from queries, the gap is almost always
+	# each; and when it pauses from queries, the gap is almost always
 	# significantly longer than 50ms
 	return if tv_interval($last_read_time) < 0.05;
 	# go write a queue entry, fetch next from queue
