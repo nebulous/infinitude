@@ -6,6 +6,10 @@ use CarBus::SAM;
 use Scalar::Util qw/blessed/;
 use IO::Select;
 
+# for choosing queued write transmit time
+use Time::HiRes qw( gettimeofday tv_interval );
+my $last_read_time = [];
+
 has fh => (is=>'ro', isa=>sub{
     die 'fh must be an IO::Handle or subclass thereof' unless
         defined blessed($_[0]) and $_[0]->isa('IO::Handle');
@@ -24,6 +28,11 @@ has handlers => (is=>'rw', default=>sub{[\&_track_registers]});
 use constant MIN_FRAME => 10;
 use constant MAX_FRAME => 266;
 use constant MAX_BUFFER => 2*MAX_FRAME;
+
+# for setting write() priority
+use constant QUEUED => 1;	# for SAM Queries to oother devices
+use constant IMMEDIATE => 0;	# for SAM replies to external queries
+my @write_queue = ();
 
 sub BUILDARGS {
   my ( $class, @args ) = @_;
@@ -66,10 +75,34 @@ sub get_frame {
 sub fh_fill {
     my $self = shift;
     return unless $self->fh;
-    return unless $self->iosel->can_read(0.05); #100 read checks per second
+    unless ($self->iosel->can_read(0.001)) {
+	# don't wait if nothing to read, but do try to send queued messages:
+	#   must keep this read delay short so that we don't block here,
+	#   which would delay IMMEDIATE SAM replies, below
+	# NOTE: on Linux, the can_read(time) parameter appears to be ignored,
+	#   even setting it to 5 seconds does not cause the process to block
+	#   here; likely raw-mode overrides when it sets stty: min=1 and time=0 
+	#
+	# delay queued writes if the bus is not likely to be clear,
+	# wait until at least 50ms after the last read; this won't prevent
+	# all collisions, but it does reduce them to near zero;
+	# 50ms is the interval in which any device must reply to a query
+	#
+	# the thermostat makes groups of queries using less than 50ms between 
+	# each, and when it pauses from queries, the gap is almost always
+	# significantly longer than 50ms
+	return if tv_interval($last_read_time) < 0.05;
+	# go write a queue entry, fetch next from queue
+    	my $frame = shift @write_queue;
+	return unless defined $frame;
+	$self->fh->syswrite($frame->struct->{raw});
+	return;
+    }
     my $buf = '';
     my $len = $self->fh->sysread($buf, MAX_BUFFER-$self->buflen);
     $self->push_stream($buf) if defined $len;
+    # record time whenever we receive characters
+    $last_read_time = [gettimeofday];
     return $len;
 }
 
@@ -97,8 +130,18 @@ sub shift_stream {
 sub write {
     my $self = shift;
     my $frame = shift;
+    my $queue_flag = shift; # 1=queue queries, else immediate write for replies
     $frame->frame;  # ensure raw bytes are computed
-    $self->fh->syswrite($frame->struct->{raw});
+    if ($queue_flag == $self->QUEUED) {
+	# don't immediately write everything to the bus, which causes lots of 
+	# collisions, rather QUEUE writes that are queries by SAM or ZC
+	# and let fh_fill() manage writing when the bus appears to be idle, 
+	push @write_queue, $frame;
+    } else {
+	# for replies to queries directed to SAM or Zone Controller, write 
+	# IMMEDIATEly
+	$self->fh->syswrite($frame->struct->{raw});
+    }
 }
 
 # Generic read - works for any device
@@ -114,7 +157,7 @@ sub read_register {
         cmd     => 'read',
         payload_raw => pack("C*", 0, $table, $row),
     );
-    $self->write($frame);
+    $self->write($frame, $self->QUEUED);
     return $frame;
 }
 
@@ -131,7 +174,7 @@ sub write_register {
         cmd     => 'write',
         payload_raw => pack("C*", 0, $table, $row) . $value,
     );
-    $self->write($frame);
+    $self->write($frame, $self->QUEUED);
     return $frame;
 }
 
@@ -188,7 +231,7 @@ sub drive {
                 $write ||= 'device' if $dstbus->devices->{ $frame->struct->{dst} };
                 $write ||= 'new' unless scalar @{$dstbus->device_names};
                 #p $frame->struct if $write;
-                $dstbus->write($frame) if $write;
+                $dstbus->write($frame, $self->QUEUED) if $write;
             }
         }
     }
@@ -198,7 +241,7 @@ sub drive {
 sub write {
     my $self = shift;
     my $frame = shift;
-    $_->write($frame) for @{$self->buslist};
+    $_->write($frame, $self->QUEUED) for @{$self->buslist};
 }
 
 1;

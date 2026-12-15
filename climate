@@ -47,7 +47,7 @@ while(1) {
         exit;
     }
     if (time>$lastwrite) {
-        $bus->write($reqframe);
+        $bus->write($reqframe, CarBus::QUEUED);
         $lastwrite=time;
         die 'timeout' unless $tries--;
     }

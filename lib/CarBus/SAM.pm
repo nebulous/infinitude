@@ -4,6 +4,7 @@ use warnings;
 use feature ':5.10';
 use Moo;
 use Data::ParseBinary;
+use CarBus;
 use CarBus::Frame;
 use CarBus::Device;
 use Time::HiRes qw(time);
@@ -561,7 +562,7 @@ sub _write_3b03 {
         cmd     => 'write',
         payload_raw => $payload,
     );
-    $self->bus->write($frame);
+    $self->bus->write($frame, CarBus::QUEUED());
 
     return 1;
 }
@@ -669,7 +670,7 @@ sub _push_vacation_frame {
         cmd     => 'write',
         payload_raw => pack("C*", 0, 0x3B, 0x04) . pack("C*", @data),
     );
-    $self->bus->write($frame);
+    $self->bus->write($frame, CarBus::QUEUED());
 }
 
 # Read-modify-write the cached 3B04 in read-format.
@@ -789,7 +790,7 @@ sub set_system_mode {
         cmd     => 'write',
         payload_raw => $payload,
     );
-    $self->bus->write($frame);
+    $self->bus->write($frame, CarBus::QUEUED());
 
     return 1;
 }

@@ -77,8 +77,10 @@ my $scansec = 0;
 my $lastframe = 0;
 my @sam_poll_regs = (
     [0x01, 0x04], # Device info - clears thermostat's SAM comm fault flag
-    [0x30, 0x03], # Thermostat register
-    [0x30, 0x05], # Thermostat register
+    [0x30, 0x03], # Thermostat register, no reply from SYSTXCCITC01-B
+    [0x30, 0x05], # Thermostat register, no reply from SYSTXCCITC01-B
+    [0x3b, 0x02], # Thermostat register, zone temperature and humidity, int
+    [0x41, 0x02], # Thermostat register, zone temperatures, float
 );
 my $sam_poll_idx = 0;
 my $sam_poll_sec = 0;
@@ -94,6 +96,9 @@ sub serial_init {
         require IO::Termios;
         warn "Using $config->{serial_tty} serial interface\n";
         $handle ||= IO::Termios->open($config->{serial_tty},"38400,8,n,1");
+	# be sure the tty is in raw mode, else echo and other settings
+	# may linger from other use
+	$handle->cfmakeraw;
     } else {
         warn "Can't find serial device: $config->{serial_tty}. Serial monitoring disabled.\n" if $config->{serial_tty};
         delete $config->{serial_tty};
@@ -132,10 +137,14 @@ sub serial_init {
 
 sub bus_loop_start {
     return if $busloop_id;
-    $busloop_id = Mojo::IOLoop->recurring(0.0625 => sub {
+    # keep loop ~20msec to allow rapid replies by using frequent calls to
+    # get_frame, else produces collisions and causes T-stat to make
+    # 3 repeating requests to SAM when it gets very delayed replies;
+    # maximum observed SAM reponse time is 25ms with this 20ms loop
+    $busloop_id = Mojo::IOLoop->recurring(0.020 => sub { 
         serial_init() if (!$carbus or time>($lastframe+10));
         # Active SAM polling - emulate real SAM querying thermostat registers
-        if ($sam and $carbus and time >= $sam_poll_sec + 3) {
+        if ($sam and $carbus and $ENV{POLL_THERMOSTAT} and $carbus and time >= $sam_poll_sec + 3) {
             $sam_poll_sec = time;
             my $reg = $sam_poll_regs[$sam_poll_idx];
             my $poll_frame = $sam->read_thermostat($reg->[0], $reg->[1]);
@@ -144,14 +153,18 @@ sub bus_loop_start {
         if (my $frame = $carbus->get_frame) {
             return if (!$frame or !$frame->struct->{cmd});
             if ($sam and my $reply = $sam->handle_frame($frame)) {
-                $carbus->write($reply);
+	    	# responding to request from thermostat to SAM,
+		# respond in <50msec
+                $carbus->write($reply, CarBus::IMMEDIATE);
                 my $rstruc = $reply->frame_hash;
                 $rstruc->{timestamp} = time;
                 $rstruc->{emulated} = 1;
                 $_->send({json => $rstruc}) for @ws_clients;
             }
             if ($zc and my $reply = $zc->handle_frame($frame)) {
-                $carbus->write($reply);
+	    	# responding to request from thermostat to ZC,
+		# respond in <50msec
+                $carbus->write($reply, CarBus::IMMEDIATE);
                 my $rstruc = $reply->frame_hash;
                 $rstruc->{timestamp} = time;
                 $rstruc->{emulated} = 1;
