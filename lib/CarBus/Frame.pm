@@ -201,9 +201,19 @@ our $parsers = {
         PaddedString('serial', 24, paddir=>'right'),
     ),
 
-    '0202' => Struct('time', Byte('hour'), Byte('minute'), Enum(Byte('weekday'), Sunday=>0, Monday=>1, Tuesday=>2, Wednesday=>3, Thursday=>4, Friday=>5, Saturday=>6)),
+    '0202' => Struct('time', 
+	Byte('hour'), 
+	Byte('minute'), 
+	Enum(Byte('weekday'), 
+	    Sunday=>0, Monday=>1, Tuesday=>2, Wednesday=>3, Thursday=>4, Friday=>5, Saturday=>6)
+    ),
 
-    '0203' => Struct('date', Byte('day'), Byte('month'), Byte('20xx'), Value('year', sub { 2000+int($_->ctx->{'20xx'}) })),
+    '0203' => Struct('date', 
+	Byte('day'), 
+	Byte('month'), 
+	Byte('20xx'), 
+	Value('year', sub { 2000+int($_->ctx->{'20xx'}) })
+    ),
 
     # zone 1
     '4002' => Struct('schedule',

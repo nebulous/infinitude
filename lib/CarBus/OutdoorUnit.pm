@@ -228,6 +228,15 @@ CarBus::Frame->add_device_parser('OutdoorUnit', '060E',
     )
 );
 
+# Register 060A — Variable target value (read-only, thermostat→ODU)
+CarBus::Frame->add_device_parser('OutdoorUnit', '060A',
+    Struct('odu_vfd_info',
+    	PaddedString('vfd_model', 16, paddir=>'right'),
+    	PaddedString('vfd_software', 16, paddir=>'right'),
+	#Bytes('unknown', 80),
+    )
+);
+
 # Register 060B — Variable target value (write-only, thermostat→ODU)
 #
 # data[2] = target value, native °F whole degrees. Offset fix: was data[4]
@@ -278,6 +287,16 @@ CarBus::Frame->add_device_parser('OutdoorUnit', '061F',
         BFloat32('subcooling_actual'),
         BFloat32('discharge_delta'),
         BFloat32('unknown_constant'),
+    )
+);
+
+# Register 0702 — Variable target value (read-only, thermostat→ODU)
+CarBus::Frame->add_device_parser('OutdoorUnit', '0702',
+    Struct('odu_software_info',
+    	PaddedString('odu_software', 11, paddir=>'right'),
+	Bytes('unknown1', 5),
+    	PaddedString('odu_unknown', 11, paddir=>'right'),
+	Bytes('unknown2', 5),
     )
 );
 
